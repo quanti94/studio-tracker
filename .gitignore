@@ -1,0 +1,10 @@
+node_modules/
+.pnpm-store/
+.next/
+out/
+build/
+dist/
+.vercel/
+.env*
+!.env.example
+*.tsbuildinfo
