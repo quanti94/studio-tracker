@@ -14,6 +14,7 @@ export type Shift = {
   timeFrom: string;
   timeTo: string;
   hours: number;
+  modelId?: string;
   entries: Record<string, { earnings: number }>;
 };
 
@@ -24,12 +25,20 @@ export type ClientNote = {
   addedAt: string;
 };
 
+export type ModelProfile = {
+  id: string;
+  name: string;
+  notes: string;
+  addedAt: string;
+};
+
 export type TrackerState = {
   shifts: Shift[];
   sites: Site[];
   clients: ClientNote[];
+  models: ModelProfile[];
   currency: "$" | "€" | "zł" | "£";
-  theme: "theme-neon" | "theme-dark";
+  theme: "theme-neon" | "theme-dark" | "theme-ocean" | "theme-light";
 };
 
 export const defaultSites: Site[] = [
@@ -55,6 +64,7 @@ export function getDefaultState(): TrackerState {
     shifts: [],
     sites: defaultSites.map((site) => ({ ...site })),
     clients: [],
+    models: [],
     currency: "$",
     theme: "theme-neon",
   };
@@ -64,6 +74,7 @@ export function isTrackerState(value: unknown): value is TrackerState {
   if (!value || typeof value !== "object") return false;
   const state = value as Partial<TrackerState>;
   return Array.isArray(state.shifts) && Array.isArray(state.sites) && Array.isArray(state.clients)
+    && Array.isArray(state.models)
     && ["$", "€", "zł", "£"].includes(state.currency ?? "")
-    && ["theme-neon", "theme-dark"].includes(state.theme ?? "");
+    && ["theme-neon", "theme-dark", "theme-ocean", "theme-light"].includes(state.theme ?? "");
 }

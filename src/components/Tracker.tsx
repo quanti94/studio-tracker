@@ -1,11 +1,11 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { ClientNote, getDefaultState, Shift, Site, TrackerState } from "@/lib/state";
+import { ClientNote, getDefaultState, ModelProfile, Shift, Site, TrackerState } from "@/lib/state";
 
-type View = "dashboard" | "shift" | "history" | "sites" | "clients";
+type View = "dashboard" | "shift" | "history" | "sites" | "clients" | "models";
 type Period = "today" | "week" | "month" | "all";
-type DraftShift = { date: string; timeFrom: string; timeTo: string; hours: string; entries: Record<string, string> };
+type DraftShift = { date: string; timeFrom: string; timeTo: string; hours: string; modelId: string; entries: Record<string, string> };
 
 const rates: Record<string, number> = { "zł": 1, "$": 3.55, "€": 4.15, "£": 4.7 };
 const currencyCodes: Record<string, string> = { "zł": "PLN", "$": "USD", "€": "EUR", "£": "GBP" };
@@ -15,6 +15,7 @@ const navigation: { id: View; label: string; icon: string }[] = [
   { id: "history", label: "Historia pracy", icon: "▤" },
   { id: "sites", label: "Platformy", icon: "◉" },
   { id: "clients", label: "Baza klientów", icon: "♧" },
+  { id: "models", label: "Modelki", icon: "♙" },
 ];
 
 function dateKey(date = new Date()) {
@@ -57,9 +58,9 @@ function shiftEarningsPLN(shift: Shift, sites: Site[]) {
   }, 0);
 }
 
-function emptyDraft(sites: Site[]): DraftShift {
+function emptyDraft(sites: Site[], modelId = ""): DraftShift {
   return {
-    date: dateKey(), timeFrom: "", timeTo: "", hours: "",
+    date: dateKey(), timeFrom: "", timeTo: "", hours: "", modelId,
     entries: Object.fromEntries(sites.map((site) => [site.id, ""])),
   };
 }
@@ -78,6 +79,9 @@ export default function Tracker() {
   const [newSiteName, setNewSiteName] = useState("");
   const [newSiteCurrency, setNewSiteCurrency] = useState<Site["currency"]>("$");
   const [newSiteColor, setNewSiteColor] = useState("#8b5cf6");
+  const [modelName, setModelName] = useState("");
+  const [modelNotes, setModelNotes] = useState("");
+  const [selectedModelId, setSelectedModelId] = useState("all");
   const [clientName, setClientName] = useState("");
   const [clientNotes, setClientNotes] = useState("");
   const [notice, setNotice] = useState("");
@@ -128,8 +132,10 @@ export default function Tracker() {
 
   const filteredShifts = useMemo(() => {
     const start = periodStart(period);
-    return [...state.shifts].filter((shift) => shift.date >= start).sort((a, b) => b.date.localeCompare(a.date));
-  }, [state.shifts, period]);
+    return [...state.shifts].filter((shift) => shift.date >= start
+      && (selectedModelId === "all" || shift.modelId === selectedModelId))
+      .sort((a, b) => b.date.localeCompare(a.date));
+  }, [state.shifts, period, selectedModelId]);
 
   const totals = useMemo(() => {
     const earnings = filteredShifts.reduce((sum, shift) => sum + shiftEarningsPLN(shift, state.sites), 0);
@@ -154,7 +160,7 @@ export default function Tracker() {
 
   function startNewShift() {
     setEditingId(null);
-    setDraft(emptyDraft(state.sites));
+    setDraft(emptyDraft(state.sites, state.models[0]?.id || ""));
     setView("shift");
   }
 
@@ -165,6 +171,7 @@ export default function Tracker() {
       timeFrom: shift.timeFrom || "",
       timeTo: shift.timeTo || "",
       hours: String(shift.hours || ""),
+      modelId: shift.modelId || "",
       entries: Object.fromEntries(state.sites.map((site) => [site.id, String(shift.entries?.[site.id]?.earnings ?? "")])),
     });
     setView("shift");
@@ -201,7 +208,7 @@ export default function Tracker() {
       .map(([siteId, value]) => [siteId, { earnings: Number(value) }]));
     const shift: Shift = {
       id: editingId || crypto.randomUUID(), date: draft.date, timeFrom: draft.timeFrom,
-      timeTo: draft.timeTo, hours: Number(draft.hours) || 0, entries,
+      timeTo: draft.timeTo, hours: Number(draft.hours) || 0, modelId: draft.modelId || undefined, entries,
     };
     updateState((previous) => ({
       ...previous,
@@ -237,6 +244,31 @@ export default function Tracker() {
     setClientNotes("");
   }
 
+  function addModel(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const name = modelName.trim();
+    if (!name) return;
+    const model: ModelProfile = { id: crypto.randomUUID(), name, notes: modelNotes.trim(), addedAt: dateKey() };
+    updateState((previous) => ({ ...previous, models: [...previous.models, model] }));
+    setModelName("");
+    setModelNotes("");
+  }
+
+  function editModel(model: ModelProfile) {
+    const name = window.prompt("Nazwa modelki", model.name);
+    if (name === null || !name.trim()) return;
+    const notes = window.prompt("Notatki (opcjonalnie)", model.notes);
+    if (notes === null) return;
+    updateState((previous) => ({ ...previous, models: previous.models.map((item) => item.id === model.id
+      ? { ...item, name: name.trim(), notes: notes.trim() } : item) }));
+  }
+
+  function deleteModel(model: ModelProfile) {
+    if (!window.confirm(`Usunąć modelkę ${model.name}? Jej zapisane zmiany pozostaną w historii.`)) return;
+    updateState((previous) => ({ ...previous, models: previous.models.filter((item) => item.id !== model.id) }));
+    if (selectedModelId === model.id) setSelectedModelId("all");
+  }
+
   async function logout() {
     await fetch("/api/logout", { method: "POST" });
     window.location.reload();
@@ -264,7 +296,7 @@ export default function Tracker() {
           </label>
           <label className="select-setting"><span>Motyw</span>
             <select value={state.theme} onChange={(event) => updateState((old) => ({ ...old, theme: event.target.value as TrackerState["theme"] }))}>
-              <option value="theme-neon">Neon cyber</option><option value="theme-dark">Ciemny</option>
+              <option value="theme-neon">Neon cyber</option><option value="theme-dark">Miętowy ciemny</option><option value="theme-ocean">Ocean</option><option value="theme-light">Jasny</option>
             </select>
           </label>
           <button className="logout-button" onClick={logout}>Wyloguj się <span>↗</span></button>
@@ -276,9 +308,14 @@ export default function Tracker() {
           <div><p className="eyebrow">STUDIO TRACKER</p><h1>{title}</h1>
             <p className="muted">{view === "dashboard" ? "Podsumowanie zarobków i czasu pracy" : navigation.find((item) => item.id === view)?.label}</p>
           </div>
-          {view === "dashboard" && <select className="period-select" value={period} onChange={(event) => setPeriod(event.target.value as Period)}>
-            <option value="month">Ten miesiąc</option><option value="week">Ten tydzień</option><option value="today">Dzisiaj</option><option value="all">Cały okres</option>
-          </select>}
+          {view === "dashboard" && <div className="header-filters">
+            <select className="period-select" value={selectedModelId} onChange={(event) => setSelectedModelId(event.target.value)} aria-label="Filtruj modelkę">
+              <option value="all">Wszystkie modelki</option>{state.models.map((model) => <option value={model.id} key={model.id}>{model.name}</option>)}
+            </select>
+            <select className="period-select" value={period} onChange={(event) => setPeriod(event.target.value as Period)} aria-label="Wybierz okres">
+              <option value="month">Ten miesiąc</option><option value="week">Ten tydzień</option><option value="today">Dzisiaj</option><option value="all">Cały okres</option>
+            </select>
+          </div>}
         </header>
         {notice && <div className="toast">{notice}</div>}
         {!loaded ? <div className="loading-card">Łączenie z bazą danych…</div> : null}
@@ -316,6 +353,7 @@ export default function Tracker() {
           <form onSubmit={saveShift}>
             <div className="shift-meta-grid">
               <label className="field-label">Data<input type="date" value={draft.date} onChange={(event) => setDraft((old) => ({ ...old, date: event.target.value }))} required /></label>
+              <label className="field-label">Modelka<select value={draft.modelId} onChange={(event) => setDraft((old) => ({ ...old, modelId: event.target.value }))} required={state.models.length > 0}><option value="">Bez przypisania</option>{state.models.map((model) => <option value={model.id} key={model.id}>{model.name}</option>)}</select></label>
               <label className="field-label">Od<input type="text" inputMode="numeric" placeholder="HH:MM" maxLength={5} pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9]" title="Wpisz godzinę, np. 20 lub 20:30" value={draft.timeFrom} onChange={(event) => updateTime("timeFrom", event.target.value)} onBlur={() => finishTime("timeFrom")} /></label>
               <label className="field-label">Do<input type="text" inputMode="numeric" placeholder="HH:MM" maxLength={5} pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9]" title="Wpisz godzinę, np. 22 lub 22:30" value={draft.timeTo} onChange={(event) => updateTime("timeTo", event.target.value)} onBlur={() => finishTime("timeTo")} /></label>
               <label className="field-label">Godziny pracy<input type="number" min="0" step="0.01" value={draft.hours} readOnly placeholder="Uzupełnij Od i Do" title="Czas pracy wylicza się automatycznie z godzin Od i Do" /></label>
@@ -331,8 +369,8 @@ export default function Tracker() {
 
         {view === "history" && loaded && <section className="panel">
           <div className="panel-heading"><div><h2>Historia zmian</h2><p>Wszystkie zapisane sesje pracy i zarobki</p></div><button className="button primary" onClick={startNewShift}>+ Dodaj zmianę</button></div>
-          {state.shifts.length === 0 ? <div className="empty-state">Historia jest pusta. Zapisz pierwszą zmianę, aby zobaczyć podsumowanie.</div> : <div className="table-wrap"><table><thead><tr><th>DATA</th><th>GODZINY</th><th>PLATFORMY</th><th>ZAROBEK</th><th>AKCJE</th></tr></thead><tbody>
-            {[...state.shifts].sort((a, b) => b.date.localeCompare(a.date)).map((shift) => <tr key={shift.id}><td><b>{new Date(`${shift.date}T12:00:00`).toLocaleDateString("pl-PL")}</b></td><td>{shift.timeFrom && shift.timeTo ? `${shift.timeFrom} – ${shift.timeTo}` : formatHours(shift.hours)}<small className="table-sub">{formatHours(shift.hours)}</small></td><td><div className="chip-list">{Object.entries(shift.entries || {}).map(([siteId, entry]) => { const site = state.sites.find((item) => item.id === siteId); return site ? <span className="earning-chip" key={siteId}><i className="site-dot" style={{ background: site.color }} />{site.name}: {entry.earnings} {site.currency}</span> : null; })}</div></td><td><b className="income-text">{formatMoney(shiftEarningsPLN(shift, state.sites), state.currency)}</b></td><td><div className="button-row compact"><button className="button secondary small" onClick={() => startEditShift(shift)}>Edytuj</button><button className="button danger small" onClick={() => deleteShift(shift.id)}>Usuń</button></div></td></tr>)}
+          {state.shifts.length === 0 ? <div className="empty-state">Historia jest pusta. Zapisz pierwszą zmianę, aby zobaczyć podsumowanie.</div> : <div className="table-wrap"><table><thead><tr><th>DATA</th><th>MODELKA</th><th>GODZINY</th><th>PLATFORMY</th><th>ZAROBEK</th><th>AKCJE</th></tr></thead><tbody>
+            {[...state.shifts].sort((a, b) => b.date.localeCompare(a.date)).map((shift) => <tr key={shift.id}><td><b>{new Date(`${shift.date}T12:00:00`).toLocaleDateString("pl-PL")}</b></td><td>{state.models.find((model) => model.id === shift.modelId)?.name || (shift.modelId ? "Usunięta modelka" : "—")}</td><td>{shift.timeFrom && shift.timeTo ? `${shift.timeFrom} – ${shift.timeTo}` : formatHours(shift.hours)}<small className="table-sub">{formatHours(shift.hours)}</small></td><td><div className="chip-list">{Object.entries(shift.entries || {}).map(([siteId, entry]) => { const site = state.sites.find((item) => item.id === siteId); return site ? <span className="earning-chip" key={siteId}><i className="site-dot" style={{ background: site.color }} />{site.name}: {entry.earnings} {site.currency}</span> : null; })}</div></td><td><b className="income-text">{formatMoney(shiftEarningsPLN(shift, state.sites), state.currency)}</b></td><td><div className="button-row compact"><button className="button secondary small" onClick={() => startEditShift(shift)}>Edytuj</button><button className="button danger small" onClick={() => deleteShift(shift.id)}>Usuń</button></div></td></tr>)}
           </tbody></table></div>}
         </section>}
 
@@ -350,6 +388,13 @@ export default function Tracker() {
             <form onSubmit={addClient}><label className="field-label">Nick / imię<input value={clientName} onChange={(event) => setClientName(event.target.value)} placeholder="np. VIP_John99" required /></label><label className="field-label">Notatki<textarea rows={5} value={clientNotes} onChange={(event) => setClientNotes(event.target.value)} placeholder="Preferencje, ważne informacje…" /></label><button className="button primary" type="submit">Zapisz notatkę</button></form>
           </section>
           <section className="client-list">{state.clients.length === 0 ? <div className="panel empty-state">Nie masz jeszcze zapisanych notatek.</div> : state.clients.map((client) => <article className="panel client-card" key={client.id}><div className="client-card-top"><div><h3>{client.name}</h3><small>Dodano {new Date(`${client.addedAt}T12:00:00`).toLocaleDateString("pl-PL")}</small></div><button className="icon-button" title="Usuń notatkę" onClick={() => { if (window.confirm(`Usunąć notatkę ${client.name}?`)) updateState((old) => ({ ...old, clients: old.clients.filter((item) => item.id !== client.id) })); }}>×</button></div><p className="client-notes">{client.notes || "Brak dodatkowych notatek."}</p><button className="text-button" onClick={() => { const notes = window.prompt(`Edytuj notatkę: ${client.name}`, client.notes); if (notes !== null) updateState((old) => ({ ...old, clients: old.clients.map((item) => item.id === client.id ? { ...item, notes } : item) })); }}>Edytuj notatki</button></article>)}</section>
+        </section>}
+
+        {view === "models" && loaded && <section className="clients-layout">
+          <section className="panel client-form-panel"><div className="panel-heading"><div><h2>Dodaj modelkę</h2><p>Nowa modelka pojawi się na liście przy rejestrowaniu zmian</p></div></div>
+            <form onSubmit={addModel}><label className="field-label">Imię / nazwa<input value={modelName} onChange={(event) => setModelName(event.target.value)} placeholder="np. Alex" required /></label><label className="field-label">Notatki<textarea rows={5} value={modelNotes} onChange={(event) => setModelNotes(event.target.value)} placeholder="Informacje pomocne przy organizacji pracy…" /></label><button className="button primary" type="submit">Dodaj modelkę</button></form>
+          </section>
+          <section className="client-list">{state.models.length === 0 ? <div className="panel empty-state">Nie dodano jeszcze modelki. Utwórz profil po lewej.</div> : state.models.map((model) => <article className="panel client-card" key={model.id}><div className="client-card-top"><div><h3>{model.name}</h3><small>Dodano {new Date(`${model.addedAt}T12:00:00`).toLocaleDateString("pl-PL")}</small></div></div><p className="client-notes">{model.notes || "Brak notatek."}</p><div className="button-row"><button className="button secondary small" onClick={() => editModel(model)}>Edytuj</button><button className="button danger small" onClick={() => deleteModel(model)}>Usuń</button></div></article>)}</section>
         </section>}
         <footer className="page-footer"><span>Studio Tracker</span><span>Przechowywanie w Neon PostgreSQL</span></footer>
       </main>
