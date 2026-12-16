@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { ClientNote, getDefaultState, ModelProfile, Shift, Site, TrackerState } from "@/lib/state";
 
 type View = "dashboard" | "shift" | "history" | "sites" | "clients" | "models";
-type Period = "today" | "week" | "month" | "all";
+type Period = "today" | "week" | "month" | "year" | "all";
 type DraftShift = { date: string; timeFrom: string; timeTo: string; hours: string; modelId: string; entries: Record<string, string> };
 
 const rates: Record<string, number> = { "zł": 1, "$": 3.55, "€": 4.15, "£": 4.7 };
@@ -27,6 +27,7 @@ function periodStart(period: Period) {
   const now = new Date();
   if (period === "all") return "0000-00-00";
   if (period === "today") return dateKey(now);
+  if (period === "year") return dateKey(new Date(now.getFullYear(), 0, 1));
   if (period === "week") {
     const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
@@ -46,6 +47,20 @@ function formatMoney(pln: number, currency: TrackerState["currency"]) {
 function formatHours(hours: number) {
   const total = Math.round(hours * 60);
   return `${Math.floor(total / 60)}h ${String(total % 60).padStart(2, "0")}m`;
+}
+
+function shiftCountLabel(count: number, period: Period) {
+  const lastTwo = count % 100;
+  const lastOne = count % 10;
+  const noun = count === 1 ? "zmiana" : lastOne >= 2 && lastOne <= 4 && (lastTwo < 12 || lastTwo > 14) ? "zmiany" : "zmian";
+  const periodLabel: Record<Period, string> = {
+    today: "dzisiaj",
+    week: "w tym tygodniu",
+    month: "w tym miesiącu",
+    year: "w tym roku",
+    all: "łącznie",
+  };
+  return `${count} ${noun} ${periodLabel[period]}`;
 }
 
 function shiftEarningsPLN(shift: Shift, sites: Site[]) {
@@ -313,7 +328,7 @@ export default function Tracker() {
               <option value="all">Wszystkie modelki</option>{state.models.map((model) => <option value={model.id} key={model.id}>{model.name}</option>)}
             </select>
             <select className="period-select" value={period} onChange={(event) => setPeriod(event.target.value as Period)} aria-label="Wybierz okres">
-              <option value="month">Ten miesiąc</option><option value="week">Ten tydzień</option><option value="today">Dzisiaj</option><option value="all">Cały okres</option>
+              <option value="month">Ten miesiąc</option><option value="year">Ten rok</option><option value="week">Ten tydzień</option><option value="today">Dzisiaj</option><option value="all">Cały okres</option>
             </select>
           </div>}
         </header>
@@ -323,7 +338,7 @@ export default function Tracker() {
 
         {view === "dashboard" && loaded && <section className="view-stack">
           <div className="stats-grid">
-            <article className="stat-card featured"><div className="stat-top"><span>ŁĄCZNE ZAROBKI</span><span className="stat-icon">↗</span></div><strong>{formatMoney(totals.earnings, state.currency)}</strong><small>{filteredShifts.length} {filteredShifts.length === 1 ? "zmiana" : "zmian"} w wybranym okresie</small></article>
+            <article className="stat-card featured"><div className="stat-top"><span>ŁĄCZNE ZAROBKI</span><span className="stat-icon">↗</span></div><strong>{formatMoney(totals.earnings, state.currency)}</strong><small>{shiftCountLabel(filteredShifts.length, period)}</small></article>
             <article className="stat-card"><div className="stat-top"><span>PRZEPRACOWANY CZAS</span><span className="stat-icon">◷</span></div><strong>{formatHours(totals.hours)}</strong><small>Łącznie w wybranym okresie</small></article>
             <article className="stat-card"><div className="stat-top"><span>ŚREDNIA NA GODZINĘ</span><span className="stat-icon">⌁</span></div><strong>{formatMoney(totals.hourly, state.currency)}</strong><small>Przychód podzielony przez czas</small></article>
           </div>
