@@ -317,6 +317,7 @@ export default function Tracker() {
     setSnippetTitle(snippet.title);
     setSnippetGerman(snippet.german);
     setSnippetEnglish(snippet.english);
+    document.getElementById("snippet-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   function deleteSnippet(snippet: TextSnippet) {
@@ -463,7 +464,7 @@ export default function Tracker() {
           <section className="client-list">{state.models.length === 0 ? <div className="panel empty-state">Nie dodano jeszcze modelki. Utwórz profil po lewej.</div> : state.models.map((model) => <article className="panel client-card" key={model.id}><div className="client-card-top"><div><h3>{model.name}</h3><small>Dodano {new Date(`${model.addedAt}T12:00:00`).toLocaleDateString("pl-PL")}</small></div></div><p className="client-notes">{model.notes || "Brak notatek."}</p><div className="button-row"><button className="button secondary small" onClick={() => editModel(model)}>Edytuj</button><button className="button danger small" onClick={() => deleteModel(model)}>Usuń</button></div></article>)}</section>
         </section>}
         {view === "snippets" && loaded && <section className="clients-layout">
-          <section className="panel client-form-panel">
+          <section className="panel client-form-panel" id="snippet-form">
             <div className="panel-heading"><div><h2>{editingSnippetId ? "Edytuj wklejkę" : "Dodaj wklejkę"}</h2><p>Zapisz zdanie w jednym lub obu językach.</p></div></div>
             <form onSubmit={saveSnippet}>
               <label className="field-label">Nazwa<input value={snippetTitle} onChange={(event) => setSnippetTitle(event.target.value)} placeholder="np. Powitanie" required /></label>
@@ -472,15 +473,20 @@ export default function Tracker() {
               <div className="button-row"><button className="button primary" type="submit">{editingSnippetId ? "Zapisz zmiany" : "Dodaj wklejkę"}</button>{editingSnippetId && <button className="button secondary" type="button" onClick={resetSnippetForm}>Anuluj</button>}</div>
             </form>
           </section>
-          <section className="client-list">
-            {state.snippets.length === 0 ? <div className="panel empty-state">Nie masz jeszcze wklejek. Dodaj pierwszą w formularzu.</div> : state.snippets.map((snippet) => <article className="panel client-card" key={snippet.id}>
-              <div className="client-card-top"><h3>{snippet.title}</h3></div>
-              {([['Niemiecki', snippet.german], ['Angielski', snippet.english]] as const).map(([language, text]) => text && <div className="snippet-language" key={language}>
-                <div className="snippet-language-heading"><span>{language}</span><button className="text-button" type="button" onClick={() => copySnippet(text)}>Kopiuj</button></div>
-                <p className="client-notes">{text}</p>
-              </div>)}
-              <div className="button-row"><button className="button secondary small" type="button" onClick={() => editSnippet(snippet)}>Edytuj</button><button className="button danger small" type="button" onClick={() => deleteSnippet(snippet)}>Usuń</button></div>
-            </article>)}
+          <section className="snippet-lists" aria-label="Listy wklejek według języka">
+            {([['Angielski', 'english'], ['Niemiecki', 'german']] as const).map(([language, key]) => {
+              const items = state.snippets.filter((snippet) => snippet[key].trim());
+              return <details className="panel snippet-list" key={key}>
+                <summary><span>{language}</span><span className="snippet-list-count">{items.length} <span className="snippet-chevron">⌄</span></span></summary>
+                {items.length === 0 ? <p className="empty-state">Brak wklejek w tym języku.</p> : <div className="snippet-list-items">
+                  {items.map((snippet) => <article className="snippet-item" key={snippet.id}>
+                    <h3>{snippet.title}</h3>
+                    <p className="client-notes">{snippet[key]}</p>
+                    <div className="button-row"><button className="text-button" type="button" onClick={() => copySnippet(snippet[key])}>Kopiuj</button><button className="button secondary small" type="button" onClick={() => editSnippet(snippet)}>Edytuj</button><button className="button danger small" type="button" onClick={() => deleteSnippet(snippet)}>Usuń</button></div>
+                  </article>)}
+                </div>}
+              </details>;
+            })}
           </section>
         </section>}
         <footer className="page-footer"><span>Studio Tracker</span><span>Przechowywanie w Neon PostgreSQL</span></footer>
