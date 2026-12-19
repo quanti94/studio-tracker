@@ -1,9 +1,9 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { ClientNote, getDefaultState, ModelProfile, Shift, Site, TrackerState } from "@/lib/state";
+import { ClientNote, getDefaultState, ModelProfile, normalizeTheme, Shift, Site, TextSnippet, TrackerState } from "@/lib/state";
 
-type View = "dashboard" | "shift" | "history" | "sites" | "clients" | "models";
+type View = "dashboard" | "shift" | "history" | "sites" | "clients" | "models" | "snippets";
 type Period = "today" | "week" | "month" | "year" | "all";
 type DraftShift = { date: string; timeFrom: string; timeTo: string; hours: string; modelId: string; entries: Record<string, string> };
 
@@ -16,6 +16,7 @@ const navigation: { id: View; label: string; icon: string }[] = [
   { id: "sites", label: "Platformy", icon: "◉" },
   { id: "clients", label: "Baza klientów", icon: "♧" },
   { id: "models", label: "Modelki", icon: "♙" },
+  { id: "snippets", label: "Wklejki", icon: "▧" },
 ];
 
 function dateKey(date = new Date()) {
@@ -96,6 +97,10 @@ export default function Tracker() {
   const [newSiteColor, setNewSiteColor] = useState("#8b5cf6");
   const [modelName, setModelName] = useState("");
   const [modelNotes, setModelNotes] = useState("");
+  const [snippetTitle, setSnippetTitle] = useState("");
+  const [snippetGerman, setSnippetGerman] = useState("");
+  const [snippetEnglish, setSnippetEnglish] = useState("");
+  const [editingSnippetId, setEditingSnippetId] = useState<string | null>(null);
   const [selectedModelId, setSelectedModelId] = useState("all");
   const [clientName, setClientName] = useState("");
   const [clientNotes, setClientNotes] = useState("");
@@ -111,7 +116,7 @@ export default function Tracker() {
       })
       .then((data) => {
         if (!active || !data) return;
-        setState({ ...getDefaultState(), ...data });
+        setState({ ...getDefaultState(), ...data, theme: normalizeTheme(data.theme) });
         setLoaded(true);
         setCanSave(true);
         setSync("Połączono z Neon");
@@ -284,6 +289,52 @@ export default function Tracker() {
     if (selectedModelId === model.id) setSelectedModelId("all");
   }
 
+  function resetSnippetForm() {
+    setEditingSnippetId(null);
+    setSnippetTitle("");
+    setSnippetGerman("");
+    setSnippetEnglish("");
+  }
+
+  function saveSnippet(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const title = snippetTitle.trim();
+    const german = snippetGerman.trim();
+    const english = snippetEnglish.trim();
+    if (!title || (!german && !english)) return;
+    const snippet: TextSnippet = { id: editingSnippetId || crypto.randomUUID(), title, german, english };
+    updateState((previous) => ({
+      ...previous,
+      snippets: editingSnippetId
+        ? previous.snippets.map((item) => item.id === editingSnippetId ? snippet : item)
+        : [...previous.snippets, snippet],
+    }));
+    resetSnippetForm();
+  }
+
+  function editSnippet(snippet: TextSnippet) {
+    setEditingSnippetId(snippet.id);
+    setSnippetTitle(snippet.title);
+    setSnippetGerman(snippet.german);
+    setSnippetEnglish(snippet.english);
+  }
+
+  function deleteSnippet(snippet: TextSnippet) {
+    if (!window.confirm(`Usunąć wklejkę ${snippet.title}?`)) return;
+    updateState((previous) => ({ ...previous, snippets: previous.snippets.filter((item) => item.id !== snippet.id) }));
+    if (editingSnippetId === snippet.id) resetSnippetForm();
+  }
+
+  async function copySnippet(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice("Skopiowano tekst.");
+    } catch {
+      setNotice("Nie udało się skopiować tekstu. Zaznacz go i skopiuj ręcznie.");
+    }
+    window.setTimeout(() => setNotice(""), 3000);
+  }
+
   async function logout() {
     await fetch("/api/logout", { method: "POST" });
     window.location.reload();
@@ -311,7 +362,7 @@ export default function Tracker() {
           </label>
           <label className="select-setting"><span>Motyw</span>
             <select value={state.theme} onChange={(event) => updateState((old) => ({ ...old, theme: event.target.value as TrackerState["theme"] }))}>
-              <option value="theme-neon">Neon cyber</option><option value="theme-dark">Miętowy ciemny</option><option value="theme-ocean">Ocean</option><option value="theme-light">Jasny</option>
+              <option value="theme-neon">Neon cyber</option><option value="theme-dark">Miętowy ciemny</option><option value="theme-ocean">Ocean</option>
             </select>
           </label>
           <button className="logout-button" onClick={logout}>Wyloguj się <span>↗</span></button>
@@ -410,6 +461,27 @@ export default function Tracker() {
             <form onSubmit={addModel}><label className="field-label">Imię / nazwa<input value={modelName} onChange={(event) => setModelName(event.target.value)} placeholder="np. Alex" required /></label><label className="field-label">Notatki<textarea rows={5} value={modelNotes} onChange={(event) => setModelNotes(event.target.value)} placeholder="Informacje pomocne przy organizacji pracy…" /></label><button className="button primary" type="submit">Dodaj modelkę</button></form>
           </section>
           <section className="client-list">{state.models.length === 0 ? <div className="panel empty-state">Nie dodano jeszcze modelki. Utwórz profil po lewej.</div> : state.models.map((model) => <article className="panel client-card" key={model.id}><div className="client-card-top"><div><h3>{model.name}</h3><small>Dodano {new Date(`${model.addedAt}T12:00:00`).toLocaleDateString("pl-PL")}</small></div></div><p className="client-notes">{model.notes || "Brak notatek."}</p><div className="button-row"><button className="button secondary small" onClick={() => editModel(model)}>Edytuj</button><button className="button danger small" onClick={() => deleteModel(model)}>Usuń</button></div></article>)}</section>
+        </section>}
+        {view === "snippets" && loaded && <section className="clients-layout">
+          <section className="panel client-form-panel">
+            <div className="panel-heading"><div><h2>{editingSnippetId ? "Edytuj wklejkę" : "Dodaj wklejkę"}</h2><p>Zapisz zdanie w jednym lub obu językach.</p></div></div>
+            <form onSubmit={saveSnippet}>
+              <label className="field-label">Nazwa<input value={snippetTitle} onChange={(event) => setSnippetTitle(event.target.value)} placeholder="np. Powitanie" required /></label>
+              <label className="field-label">Niemiecki<textarea rows={4} value={snippetGerman} onChange={(event) => setSnippetGerman(event.target.value)} placeholder="Zdanie po niemiecku" required={!snippetEnglish.trim()} /></label>
+              <label className="field-label">Angielski<textarea rows={4} value={snippetEnglish} onChange={(event) => setSnippetEnglish(event.target.value)} placeholder="Zdanie po angielsku" required={!snippetGerman.trim()} /></label>
+              <div className="button-row"><button className="button primary" type="submit">{editingSnippetId ? "Zapisz zmiany" : "Dodaj wklejkę"}</button>{editingSnippetId && <button className="button secondary" type="button" onClick={resetSnippetForm}>Anuluj</button>}</div>
+            </form>
+          </section>
+          <section className="client-list">
+            {state.snippets.length === 0 ? <div className="panel empty-state">Nie masz jeszcze wklejek. Dodaj pierwszą w formularzu.</div> : state.snippets.map((snippet) => <article className="panel client-card" key={snippet.id}>
+              <div className="client-card-top"><h3>{snippet.title}</h3></div>
+              {([['Niemiecki', snippet.german], ['Angielski', snippet.english]] as const).map(([language, text]) => text && <div className="snippet-language" key={language}>
+                <div className="snippet-language-heading"><span>{language}</span><button className="text-button" type="button" onClick={() => copySnippet(text)}>Kopiuj</button></div>
+                <p className="client-notes">{text}</p>
+              </div>)}
+              <div className="button-row"><button className="button secondary small" type="button" onClick={() => editSnippet(snippet)}>Edytuj</button><button className="button danger small" type="button" onClick={() => deleteSnippet(snippet)}>Usuń</button></div>
+            </article>)}
+          </section>
         </section>}
         <footer className="page-footer"><span>Studio Tracker</span><span>Przechowywanie w Neon PostgreSQL</span></footer>
       </main>

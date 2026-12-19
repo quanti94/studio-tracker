@@ -32,13 +32,21 @@ export type ModelProfile = {
   addedAt: string;
 };
 
+export type TextSnippet = {
+  id: string;
+  title: string;
+  german: string;
+  english: string;
+};
+
 export type TrackerState = {
   shifts: Shift[];
   sites: Site[];
   clients: ClientNote[];
   models: ModelProfile[];
+  snippets: TextSnippet[];
   currency: "$" | "€" | "zł" | "£";
-  theme: "theme-neon" | "theme-dark" | "theme-ocean" | "theme-light";
+  theme: "theme-neon" | "theme-dark" | "theme-ocean";
 };
 
 export const defaultSites: Site[] = [
@@ -65,16 +73,23 @@ export function getDefaultState(): TrackerState {
     sites: defaultSites.map((site) => ({ ...site })),
     clients: [],
     models: [],
+    snippets: [],
     currency: "$",
     theme: "theme-neon",
   };
+}
+
+export function normalizeTheme(theme: unknown): TrackerState["theme"] {
+  return theme === "theme-dark" || theme === "theme-ocean" ? theme : "theme-neon";
 }
 
 export function isTrackerState(value: unknown): value is TrackerState {
   if (!value || typeof value !== "object") return false;
   const state = value as Partial<TrackerState>;
   return Array.isArray(state.shifts) && Array.isArray(state.sites) && Array.isArray(state.clients)
-    && Array.isArray(state.models)
+    && Array.isArray(state.models) && Array.isArray(state.snippets)
+    && state.snippets.every((snippet) => snippet && typeof snippet.id === "string"
+      && typeof snippet.title === "string" && typeof snippet.german === "string" && typeof snippet.english === "string")
     && ["$", "€", "zł", "£"].includes(state.currency ?? "")
-    && ["theme-neon", "theme-dark", "theme-ocean", "theme-light"].includes(state.theme ?? "");
+    && ["theme-neon", "theme-dark", "theme-ocean"].includes(state.theme ?? "");
 }
