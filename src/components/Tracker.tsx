@@ -392,7 +392,7 @@ export default function Tracker() {
           <div className="stats-grid">
             <article className="stat-card featured"><div className="stat-top"><span>ŁĄCZNE ZAROBKI</span><span className="stat-icon">↗</span></div><strong>{formatMoney(totals.earnings, state.currency)}</strong><small>{shiftCountLabel(filteredShifts.length, period)}</small></article>
             <article className="stat-card"><div className="stat-top"><span>PRZEPRACOWANY CZAS</span><span className="stat-icon">◷</span></div><strong>{formatHours(totals.hours)}</strong><small>Łącznie w wybranym okresie</small></article>
-            <article className="stat-card"><div className="stat-top"><span>ŚREDNIA NA GODZINĘ</span><span className="stat-icon">⌁</span></div><strong>{formatMoney(totals.hourly, state.currency)}</strong><small>Przychód podzielony przez czas</small></article>
+            <article className="stat-card"><div className="stat-top"><span>PRZYCHÓD NA GODZINĘ</span><span className="stat-icon">⌁</span></div><strong>{formatMoney(totals.hourly, "zł")} / h</strong><small>Przychód podzielony przez czas, według stałych kursów</small></article>
           </div>
           <div className="dashboard-grid">
             <section className="panel">
