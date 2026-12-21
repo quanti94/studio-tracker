@@ -7,7 +7,8 @@ type View = "dashboard" | "shift" | "history" | "sites" | "clients" | "models" |
 type Period = "today" | "week" | "month" | "year" | "all";
 type DraftShift = { date: string; timeFrom: string; timeTo: string; hours: string; modelId: string; entries: Record<string, string> };
 
-const rates: Record<string, number> = { "zł": 1, "$": 3.55, "€": 4.15, "£": 4.7 };
+type Rates = Record<string, number>;
+const fallbackRates: Rates = { "zł": 1, "$": 3.55, "€": 4.15, "£": 4.7 };
 const currencyCodes: Record<string, string> = { "zł": "PLN", "$": "USD", "€": "EUR", "£": "GBP" };
 const navigation: { id: View; label: string; icon: string }[] = [
   { id: "dashboard", label: "Pulpit", icon: "◫" },
@@ -37,7 +38,7 @@ function periodStart(period: Period) {
   return dateKey(new Date(now.getFullYear(), now.getMonth(), 1));
 }
 
-function formatMoney(pln: number, currency: TrackerState["currency"]) {
+function formatMoney(pln: number, currency: TrackerState["currency"], rates: Rates) {
   const value = pln / (rates[currency] || 1);
   return new Intl.NumberFormat("pl-PL", {
     minimumFractionDigits: 2,
@@ -64,7 +65,7 @@ function shiftCountLabel(count: number, period: Period) {
   return `${count} ${noun} ${periodLabel[period]}`;
 }
 
-function shiftEarningsPLN(shift: Shift, sites: Site[]) {
+function shiftEarningsPLN(shift: Shift, sites: Site[], rates: Rates) {
   return Object.entries(shift.entries || {}).reduce((sum, [siteId, entry]) => {
     const site = sites.find((item) => item.id === siteId);
     if (!site) return sum;
@@ -82,6 +83,8 @@ function emptyDraft(sites: Site[], modelId = ""): DraftShift {
 }
 
 export default function Tracker() {
+  const [rates, setRates] = useState<Rates>(fallbackRates);
+  const [rateStatus, setRateStatus] = useState("Pobieranie kursów NBP…");
   const [state, setState] = useState<TrackerState>(getDefaultState);
   const [view, setView] = useState<View>("dashboard");
   const [period, setPeriod] = useState<Period>("month");
@@ -105,6 +108,27 @@ export default function Tracker() {
   const [clientName, setClientName] = useState("");
   const [clientNotes, setClientNotes] = useState("");
   const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    async function refreshRates() {
+      try {
+        const response = await fetch("/api/rates", { cache: "no-store" });
+        if (!response.ok) throw new Error("NBP unavailable");
+        const data = await response.json() as { rates: Rates; date: string };
+        if (!active) return;
+        setRates(data.rates);
+        setRateStatus(`Kursy NBP z ${data.date}`);
+      } catch {
+        if (active) setRateStatus("NBP niedostępny · użyto ostatnich dostępnych kursów lub kursów domyślnych");
+      }
+    }
+    void refreshRates();
+    const timer = window.setInterval(refreshRates, 60 * 60 * 1000);
+    const onVisible = () => { if (document.visibilityState === "visible") void refreshRates(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -158,10 +182,10 @@ export default function Tracker() {
   }, [state.shifts, period, selectedModelId]);
 
   const totals = useMemo(() => {
-    const earnings = filteredShifts.reduce((sum, shift) => sum + shiftEarningsPLN(shift, state.sites), 0);
+    const earnings = filteredShifts.reduce((sum, shift) => sum + shiftEarningsPLN(shift, state.sites, rates), 0);
     const hours = filteredShifts.reduce((sum, shift) => sum + (Number(shift.hours) || 0), 0);
     return { earnings, hours, count: filteredShifts.length, hourly: hours ? earnings / hours : 0 };
-  }, [filteredShifts, state.sites]);
+  }, [filteredShifts, state.sites, rates]);
 
   const siteTotals = useMemo(() => state.sites.map((site) => {
     const total = filteredShifts.reduce((sum, shift) => {
@@ -169,7 +193,7 @@ export default function Tracker() {
       return sum + (site.currency === "tokens" ? amount * 0.05 * rates["$"] : amount * (rates[site.currency] || 1));
     }, 0);
     return { ...site, total };
-  }).filter((site) => site.total > 0).sort((a, b) => b.total - a.total), [state.sites, filteredShifts]);
+  }).filter((site) => site.total > 0).sort((a, b) => b.total - a.total), [state.sites, filteredShifts, rates]);
 
   const title = navigation.find((item) => item.id === view)?.label || "Pulpit";
   const timerLabel = `${String(Math.floor(timerSeconds / 3600)).padStart(2, "0")}:${String(Math.floor((timerSeconds % 3600) / 60)).padStart(2, "0")}:${String(timerSeconds % 60).padStart(2, "0")}`;
@@ -390,15 +414,15 @@ export default function Tracker() {
 
         {view === "dashboard" && loaded && <section className="view-stack">
           <div className="stats-grid">
-            <article className="stat-card featured"><div className="stat-top"><span>ŁĄCZNE ZAROBKI</span><span className="stat-icon">↗</span></div><strong>{formatMoney(totals.earnings, state.currency)}</strong><small>{shiftCountLabel(filteredShifts.length, period)}</small></article>
+            <article className="stat-card featured"><div className="stat-top"><span>ŁĄCZNE ZAROBKI</span><span className="stat-icon">↗</span></div><strong>{formatMoney(totals.earnings, state.currency, rates)}</strong><small>{shiftCountLabel(filteredShifts.length, period)}</small></article>
             <article className="stat-card"><div className="stat-top"><span>PRZEPRACOWANY CZAS</span><span className="stat-icon">◷</span></div><strong>{formatHours(totals.hours)}</strong><small>Łącznie w wybranym okresie</small></article>
-            <article className="stat-card"><div className="stat-top"><span>PRZYCHÓD NA GODZINĘ</span><span className="stat-icon">⌁</span></div><strong>{formatMoney(totals.hourly, "zł")} / h</strong><small>Przychód podzielony przez czas, według stałych kursów</small></article>
+            <article className="stat-card"><div className="stat-top"><span>PRZYCHÓD NA GODZINĘ</span><span className="stat-icon">⌁</span></div><strong>{formatMoney(totals.hourly, "zł", rates)} / h</strong><small>Przychód podzielony przez czas · {rateStatus}</small></article>
           </div>
           <div className="dashboard-grid">
             <section className="panel">
-              <div className="panel-heading"><div><h2>Zarobki według platform</h2><p>Przeliczone na podstawie stałych kursów walut</p></div><span className="panel-mark">▥</span></div>
+              <div className="panel-heading"><div><h2>Zarobki według platform</h2><p>Przeliczone według kursów NBP · {rateStatus}</p></div><span className="panel-mark">▥</span></div>
               {siteTotals.length === 0 ? <div className="empty-state">Brak zarobków w tym okresie. Dodaj swoją pierwszą zmianę.</div> : <div className="site-bars">{siteTotals.map((site) => <div className="site-bar-row" key={site.id}>
-                <div className="site-bar-label"><span className="site-dot" style={{ background: site.color }} />{site.name}<strong>{formatMoney(site.total, state.currency)}</strong></div>
+                <div className="site-bar-label"><span className="site-dot" style={{ background: site.color }} />{site.name}<strong>{formatMoney(site.total, state.currency, rates)}</strong></div>
                 <div className="bar-track"><div className="bar-fill" style={{ background: site.color, width: `${Math.max(4, site.total / siteTotals[0].total * 100)}%` }} /></div>
               </div>)}</div>}
             </section>
@@ -407,7 +431,7 @@ export default function Tracker() {
               {filteredShifts.slice(0, 5).length === 0 ? <div className="empty-state">Nie ma jeszcze zapisanych zmian.</div> : <div className="recent-list">{filteredShifts.slice(0, 5).map((shift) => <div className="recent-row" key={shift.id}>
                 <span className="recent-date"><b>{new Date(`${shift.date}T12:00:00`).toLocaleDateString("pl-PL", { day: "2-digit" })}</b><small>{new Date(`${shift.date}T12:00:00`).toLocaleDateString("pl-PL", { month: "short" })}</small></span>
                 <span className="recent-info"><b>{shift.timeFrom && shift.timeTo ? `${shift.timeFrom} – ${shift.timeTo}` : "Zmiana"}</b><small>{formatHours(shift.hours)}</small></span>
-                <strong>{formatMoney(shiftEarningsPLN(shift, state.sites), state.currency)}</strong>
+                <strong>{formatMoney(shiftEarningsPLN(shift, state.sites, rates), state.currency, rates)}</strong>
               </div>)}</div>}
               <button className="button primary wide-button" onClick={startNewShift}>+ Zarejestruj zmianę</button>
             </section>
@@ -430,14 +454,14 @@ export default function Tracker() {
               <span><i className="site-dot" style={{ background: site.color }} />{site.name}</span>
               <div><input type="number" min="0" step="0.01" value={draft.entries[site.id] ?? ""} onChange={(event) => setDraft((old) => ({ ...old, entries: { ...old.entries, [site.id]: event.target.value } }))} placeholder="0.00" /><small>{site.currency === "tokens" ? "tokeny" : site.currency}</small></div>
             </label>)}</div>}
-            <div className="shift-form-footer"><div><span>Szacowana suma</span><b>{formatMoney(Object.entries(draft.entries).reduce((sum, [id, value]) => { const site = state.sites.find((item) => item.id === id); if (!site) return sum; const n = Number(value) || 0; return sum + (site.currency === "tokens" ? n * 0.05 * rates["$"] : n * (rates[site.currency] || 1)); }, 0), state.currency)}</b></div><div className="button-row"><button className="button secondary" type="button" onClick={() => { setEditingId(null); setView("history"); }}>Anuluj</button><button className="button primary" type="submit">{editingId ? "Zapisz zmiany" : "Zapisz zmianę"}</button></div></div>
+            <div className="shift-form-footer"><div><span>Szacowana suma</span><b>{formatMoney(Object.entries(draft.entries).reduce((sum, [id, value]) => { const site = state.sites.find((item) => item.id === id); if (!site) return sum; const n = Number(value) || 0; return sum + (site.currency === "tokens" ? n * 0.05 * rates["$"] : n * (rates[site.currency] || 1)); }, 0), state.currency, rates)}</b></div><div className="button-row"><button className="button secondary" type="button" onClick={() => { setEditingId(null); setView("history"); }}>Anuluj</button><button className="button primary" type="submit">{editingId ? "Zapisz zmiany" : "Zapisz zmianę"}</button></div></div>
           </form>
         </section>}
 
         {view === "history" && loaded && <section className="panel">
           <div className="panel-heading"><div><h2>Historia zmian</h2><p>Wszystkie zapisane sesje pracy i zarobki</p></div><button className="button primary" onClick={startNewShift}>+ Dodaj zmianę</button></div>
           {state.shifts.length === 0 ? <div className="empty-state">Historia jest pusta. Zapisz pierwszą zmianę, aby zobaczyć podsumowanie.</div> : <div className="table-wrap"><table><thead><tr><th>DATA</th><th>MODELKA</th><th>GODZINY</th><th>PLATFORMY</th><th>ZAROBEK</th><th>AKCJE</th></tr></thead><tbody>
-            {[...state.shifts].sort((a, b) => b.date.localeCompare(a.date)).map((shift) => <tr key={shift.id}><td><b>{new Date(`${shift.date}T12:00:00`).toLocaleDateString("pl-PL")}</b></td><td>{state.models.find((model) => model.id === shift.modelId)?.name || (shift.modelId ? "Usunięta modelka" : "—")}</td><td>{shift.timeFrom && shift.timeTo ? `${shift.timeFrom} – ${shift.timeTo}` : formatHours(shift.hours)}<small className="table-sub">{formatHours(shift.hours)}</small></td><td><div className="chip-list">{Object.entries(shift.entries || {}).map(([siteId, entry]) => { const site = state.sites.find((item) => item.id === siteId); return site ? <span className="earning-chip" key={siteId}><i className="site-dot" style={{ background: site.color }} />{site.name}: {entry.earnings} {site.currency}</span> : null; })}</div></td><td><b className="income-text">{formatMoney(shiftEarningsPLN(shift, state.sites), state.currency)}</b></td><td><div className="button-row compact"><button className="button secondary small" onClick={() => startEditShift(shift)}>Edytuj</button><button className="button danger small" onClick={() => deleteShift(shift.id)}>Usuń</button></div></td></tr>)}
+            {[...state.shifts].sort((a, b) => b.date.localeCompare(a.date)).map((shift) => <tr key={shift.id}><td><b>{new Date(`${shift.date}T12:00:00`).toLocaleDateString("pl-PL")}</b></td><td>{state.models.find((model) => model.id === shift.modelId)?.name || (shift.modelId ? "Usunięta modelka" : "—")}</td><td>{shift.timeFrom && shift.timeTo ? `${shift.timeFrom} – ${shift.timeTo}` : formatHours(shift.hours)}<small className="table-sub">{formatHours(shift.hours)}</small></td><td><div className="chip-list">{Object.entries(shift.entries || {}).map(([siteId, entry]) => { const site = state.sites.find((item) => item.id === siteId); return site ? <span className="earning-chip" key={siteId}><i className="site-dot" style={{ background: site.color }} />{site.name}: {entry.earnings} {site.currency}</span> : null; })}</div></td><td><b className="income-text">{formatMoney(shiftEarningsPLN(shift, state.sites, rates), state.currency, rates)}</b></td><td><div className="button-row compact"><button className="button secondary small" onClick={() => startEditShift(shift)}>Edytuj</button><button className="button danger small" onClick={() => deleteShift(shift.id)}>Usuń</button></div></td></tr>)}
           </tbody></table></div>}
         </section>}
 
